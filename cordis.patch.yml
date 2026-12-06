@@ -1,0 +1,4 @@
+# dsh-sillytavern bundle patch: mounts the Tavern RP host & client plugin into a DSH profile.
+- insert:
+    - id: dsh-sillytavern
+      name: 'dsh-sillytavern'

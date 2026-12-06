@@ -1,0 +1,9 @@
+node_modules/
+/lib/
+/client/
+.DS_Store
+*.log
+*.tgz
+coverage/
+.env
+.env.*

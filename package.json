@@ -1,0 +1,121 @@
+{
+  "name": "dsh-sillytavern",
+  "version": "0.1.0",
+  "description": "SillyTavern-compatible RP workbench plugin for DeepSeek Harness (DSH): Character Cards (V1/V2/V3), Chat Completion Presets, World Info, Regex, Macros, 5-scope Variables, Independent Multi-Protocol LLM with DSH Channel Discovery, and TavernHelper (JS-Slash-Runner) runtime.",
+  "type": "module",
+  "main": "lib/host/index.js",
+  "types": "lib/host/index.d.ts",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sanrifo/dsh-strp.git"
+  },
+  "homepage": "https://github.com/Sanrifo/dsh-strp#readme",
+  "bugs": {
+    "url": "https://github.com/Sanrifo/dsh-strp/issues"
+  },
+  "keywords": [
+    "deepseek",
+    "harness",
+    "dsh",
+    "dsh-plugin",
+    "sillytavern",
+    "roleplay",
+    "tavern-helper"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-theme"
+      ]
+    },
+    "compatibility": {
+      "dsh": ">=0.2.1-rc.1 <0.3.0",
+      "profiles": [
+        "desktop",
+        "web"
+      ]
+    },
+    "install": {
+      "preferred": "tarball",
+      "tarball": "https://github.com/Sanrifo/dsh-strp/releases/latest/download/dsh-sillytavern.tgz",
+      "git": "https://github.com/Sanrifo/dsh-strp.git"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/host/index.d.ts",
+      "default": "./lib/host/index.js"
+    },
+    "./client": "./client/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "!lib/**/*.map",
+    "client",
+    "!client/**/*.map",
+    "cordis.patch.yml",
+    "scripts/install-dsh.mjs",
+    "scripts/install-dsh-desktop.ps1",
+    "scripts/rewrite-tgbreak-minimal.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "build:host": "tsc -p tsconfig.json",
+    "build:client": "node scripts/build-client.mjs",
+    "build": "npm run build:host && npm run build:client",
+    "prepack": "npm run build",
+    "pack:release": "node scripts/pack-release.mjs",
+    "install:dsh": "node scripts/install-dsh.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev:standalone": "npm run build && node lib/host/standalone.js"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "lodash-es": "^4.17.21"
+  },
+  "devDependencies": {
+    "@types/dompurify": "^3.2.0",
+    "@types/jquery": "^3.5.32",
+    "@types/js-yaml": "^4.0.9",
+    "@types/lodash-es": "^4.17.12",
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "dompurify": "^3.2.4",
+    "esbuild": "^0.25.2",
+    "jquery": "^3.7.1",
+    "js-yaml": "^4.1.0",
+    "jsdom": "^26.0.0",
+    "marked": "^15.0.7",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.8",
+    "zod": "^3.24.2"
+  }
+}
