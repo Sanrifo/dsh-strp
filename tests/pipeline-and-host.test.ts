@@ -242,4 +242,59 @@ describe('E2E Pipeline (1229.png + TGbreakV2.1.6) & Host API', () => {
       expect(dry.estimatedTokens).toBeGreaterThan(500);
     },
   );
+
+  it('deletes chat records via DELETE /chats/:cardId/:chatId and updates activeChatId fallback cleanly', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-st-del-chat-'));
+    tempDirs.push(dir);
+    const storage = new TavernStorage(dir);
+    const ctrl = new TavernApiController(storage);
+
+    // 1. Import a synthetic JSON character card (auto-creates chat1)
+    const cardResp = await invokeMockRoute(
+      ctrl,
+      'POST',
+      '/sillytavern/api/import/card?filename=alice.json',
+      JSON.stringify({
+        name: 'Alice',
+        description: 'Helpful tester',
+        first_mes: 'Hello {{user}}!',
+      }),
+      { 'content-type': 'application/json' },
+    );
+    expect(cardResp.status).toBe(200);
+    const { card, chat: chat1 } = JSON.parse(cardResp.body);
+
+    // 2. Create a second chat (becomes active)
+    const chat2Resp = await invokeMockRoute(
+      ctrl,
+      'POST',
+      `/sillytavern/api/chats/${card.id}`,
+      JSON.stringify({ title: 'Second Chat' }),
+      { 'content-type': 'application/json' },
+    );
+    expect(chat2Resp.status).toBe(200);
+    const chat2 = JSON.parse(chat2Resp.body);
+
+    // 3. Delete active chat2 -> activeChatId falls back to chat1
+    const del2 = await invokeMockRoute(ctrl, 'DELETE', `/sillytavern/api/chats/${card.id}/${chat2.id}`);
+    expect(del2.status).toBe(200);
+
+    const bootAfterDel2 = JSON.parse(
+      (await invokeMockRoute(ctrl, 'GET', '/sillytavern/api/bootstrap')).body,
+    ) as BootstrapPayload;
+    expect(bootAfterDel2.chatsByCard[card.id].map((c) => c.id)).toEqual([chat1.id]);
+    expect(bootAfterDel2.activeChat?.id).toBe(chat1.id);
+    expect(bootAfterDel2.settings.activeChatId).toBe(chat1.id);
+
+    // 4. Delete the last remaining chat1 -> activeChat becomes undefined cleanly
+    const del1 = await invokeMockRoute(ctrl, 'DELETE', `/sillytavern/api/chats/${card.id}/${chat1.id}`);
+    expect(del1.status).toBe(200);
+
+    const bootAfterDel1 = JSON.parse(
+      (await invokeMockRoute(ctrl, 'GET', '/sillytavern/api/bootstrap')).body,
+    ) as BootstrapPayload;
+    expect(bootAfterDel1.chatsByCard[card.id]).toEqual([]);
+    expect(bootAfterDel1.activeChat).toBeUndefined();
+    expect(bootAfterDel1.settings.activeChatId).toBeUndefined();
+  });
 });

@@ -760,9 +760,27 @@ export const RightDrawer: React.FC<RightDrawerProps> = (props) => {
                         type="button"
                         className={`dsh-st-btn dsh-st-btn-xs ${r.disabled ? 'dsh-st-state-off' : 'dsh-st-state-on'}`}
                         onClick={() => {
-                          const next = activeRegexList.map((x, i) =>
-                            i === idx ? { ...x, disabled: !x.disabled } : x,
-                          );
+                          const enabling = r.disabled;
+                          const targetPattern = r.findRegex.trim();
+                          const next = activeRegexList.map((x, i) => {
+                            if (i === idx) return { ...x, disabled: !x.disabled };
+                            // When enabling a display-only (`markdownOnly`) style regex, auto-disable
+                            // conflicting already-enabled display-only siblings with the exact same `findRegex`
+                            // so switching between optional theme styles works in a single click.
+                            if (
+                              enabling &&
+                              r.markdownOnly &&
+                              !r.promptOnly &&
+                              x.markdownOnly &&
+                              !x.promptOnly &&
+                              !x.disabled &&
+                              targetPattern &&
+                              x.findRegex.trim() === targetPattern
+                            ) {
+                              return { ...x, disabled: true };
+                            }
+                            return x;
+                          });
                           void props.onSaveRegexScope(regexScope, next);
                         }}
                       >

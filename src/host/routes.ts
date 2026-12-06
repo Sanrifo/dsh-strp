@@ -255,6 +255,8 @@ export class TavernApiController {
         if (list[0]) {
           activeChat = this.storage.getChat(settings.activeCardId, list[0].id);
           settings.activeChatId = list[0].id;
+        } else {
+          settings.activeChatId = undefined;
         }
       }
     }
@@ -870,6 +872,12 @@ export class TavernApiController {
         }
         if (method === 'DELETE' && !sub) {
           this.storage.deleteChat(cardId, chatId);
+          const settings = this.storage.getSettings();
+          if (settings.activeCardId === cardId && settings.activeChatId === chatId) {
+            const remaining = this.storage.listChats(cardId);
+            settings.activeChatId = remaining[0]?.id;
+            this.storage.saveSettings(settings);
+          }
           sendJson(res, 200, { ok: true });
           return;
         }

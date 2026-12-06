@@ -54,6 +54,7 @@ export const TavernWorkspace: React.FC = () => {
   const [streamingTargetIdx, setStreamingTargetIdx] = useState<number | null>(null);
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [editingText, setEditingText] = useState('');
+  const [confirmDeleteChatId, setConfirmDeleteChatId] = useState<string | null>(null);
   const [inspectorResult, setInspectorResult] = useState<DryRunResult | null>(null);
   const [dynamicInjections, setDynamicInjections] = useState<DynamicPromptInjection[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -65,6 +66,7 @@ export const TavernWorkspace: React.FC = () => {
   const abortRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef<string | null>(null);
   const toastIdRef = useRef(1);
+  const confirmDeleteTimerRef = useRef<number | null>(null);
 
   const pushToast = useCallback(
     (level: 'success' | 'info' | 'warning' | 'error', message: string, title?: string) => {
@@ -77,12 +79,14 @@ export const TavernWorkspace: React.FC = () => {
     [],
   );
 
-  const refreshBootstrap = useCallback(async () => {
+  const refreshBootstrap = useCallback(async (): Promise<BootstrapPayload | undefined> => {
     try {
       const boot = await tavernApi.bootstrap();
       setData(boot);
+      return boot;
     } catch (err) {
       pushToast('error', `初始化加载失败：${(err as Error).message}`);
+      return undefined;
     } finally {
       setLoading(false);
     }
@@ -90,6 +94,11 @@ export const TavernWorkspace: React.FC = () => {
 
   useEffect(() => {
     void refreshBootstrap();
+    return () => {
+      if (confirmDeleteTimerRef.current !== null) {
+        window.clearTimeout(confirmDeleteTimerRef.current);
+      }
+    };
   }, [refreshBootstrap]);
 
   // Derived active records
@@ -511,6 +520,48 @@ export const TavernWorkspace: React.FC = () => {
     pushToast('info', '已新建对话');
   };
 
+  const handleRequestDeleteChat = (chatId: string) => {
+    if (confirmDeleteTimerRef.current !== null) {
+      window.clearTimeout(confirmDeleteTimerRef.current);
+      confirmDeleteTimerRef.current = null;
+    }
+    setConfirmDeleteChatId(chatId);
+    confirmDeleteTimerRef.current = window.setTimeout(() => {
+      setConfirmDeleteChatId((cur) => (cur === chatId ? null : cur));
+      confirmDeleteTimerRef.current = null;
+    }, 3500);
+  };
+
+  const handleDeleteChat = async (cardId: string, chatId: string, title: string) => {
+    if (confirmDeleteTimerRef.current !== null) {
+      window.clearTimeout(confirmDeleteTimerRef.current);
+      confirmDeleteTimerRef.current = null;
+    }
+    setConfirmDeleteChatId(null);
+
+    const deletingActive = activeChat?.id === chatId;
+    if (deletingActive && generating) {
+      abortRef.current?.abort();
+      if (requestIdRef.current) {
+        void tavernApi.stopGeneration(requestIdRef.current).catch(() => {});
+      }
+    }
+
+    try {
+      await tavernApi.deleteChat(cardId, chatId);
+      if (deletingActive) {
+        setEditingIdx(null);
+      }
+      const fresh = await refreshBootstrap();
+      if (deletingActive) {
+        void bridgeRef.current?.eventEmit(TAVERN_EVENTS.CHAT_CHANGED, fresh?.activeChat?.id ?? '');
+      }
+      pushToast('info', `已删除对话「${title}」`);
+    } catch (err) {
+      pushToast('error', `删除对话失败：${(err as Error).message}`);
+    }
+  };
+
   const handleSwipe = async (msgIdx: number, delta: number) => {
     if (!activeChat) return;
     const msg = activeChat.messages[msgIdx];
@@ -773,19 +824,43 @@ export const TavernWorkspace: React.FC = () => {
                   />
                 </div>
               </div>
-              {cardChats.map((c) => (
-                <div
-                  key={c.id}
-                  className={`dsh-st-chat-item ${activeChat?.id === c.id ? 'active' : ''}`}
-                  onClick={() => void handleSelectChat(activeCard.id, c.id)}
-                >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                    {c.mainChat ? '🌿 ' : ''}
-                    {c.title}
-                  </span>
-                  <span className="dsh-st-badge">{c.messageCount}</span>
-                </div>
-              ))}
+              {cardChats.map((c) => {
+                const isConfirming = confirmDeleteChatId === c.id;
+                return (
+                  <div
+                    key={c.id}
+                    className={`dsh-st-chat-item ${activeChat?.id === c.id ? 'active' : ''}`}
+                    onClick={() => void handleSelectChat(activeCard.id, c.id)}
+                  >
+                    <span
+                      style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}
+                      title={c.title}
+                    >
+                      {c.mainChat ? '🌿 ' : ''}
+                      {c.title}
+                    </span>
+                    <span className="dsh-st-chat-item-right">
+                      {!isConfirming && <span className="dsh-st-badge">{c.messageCount}</span>}
+                      <button
+                        type="button"
+                        className={`dsh-st-chat-del ${isConfirming ? 'confirming' : ''}`}
+                        title={isConfirming ? '再次点击确认删除该对话记录' : '删除对话记录'}
+                        aria-label={isConfirming ? `确认删除对话 ${c.title}` : `删除对话 ${c.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isConfirming) {
+                            void handleDeleteChat(activeCard.id, c.id, c.title);
+                          } else {
+                            handleRequestDeleteChat(c.id);
+                          }
+                        }}
+                      >
+                        {isConfirming ? '确认删除' : '×'}
+                      </button>
+                    </span>
+                  </div>
+                );
+              })}
             </>
           )}
         </div>
@@ -864,7 +939,7 @@ export const TavernWorkspace: React.FC = () => {
           </div>
         )}
 
-        {!activeCard || !activeChat ? (
+        {!activeCard ? (
           <div className="dsh-st-empty">
             <div style={{ fontSize: 36 }}>🍺</div>
             <div>导入一张 SillyTavern PNG / JSON 角色卡开始 RP</div>
@@ -875,6 +950,27 @@ export const TavernWorkspace: React.FC = () => {
             >
               导入角色卡
             </button>
+          </div>
+        ) : !activeChat ? (
+          <div className="dsh-st-empty">
+            <div style={{ fontSize: 32 }}>💬</div>
+            <div>当前角色「{activeCard.name}」暂无对话记录</div>
+            <div className="dsh-st-topbar-group">
+              <button
+                type="button"
+                className="dsh-st-btn dsh-st-btn-primary"
+                onClick={() => void handleNewChat()}
+              >
+                新建对话
+              </button>
+              <button
+                type="button"
+                className="dsh-st-btn"
+                onClick={() => chatImportRef.current?.click()}
+              >
+                导入 .jsonl
+              </button>
+            </div>
           </div>
         ) : (
           <>
@@ -1229,52 +1325,70 @@ export const TavernWorkspace: React.FC = () => {
           }
         }}
         onSaveRegexScope={async (scope, scripts: RegexScriptData[]) => {
-          if (scope === 'global') {
-            const saved = await tavernApi.saveGlobalRegex(scripts);
-            setData((prev) => (prev ? { ...prev, globalRegex: saved } : prev));
-          } else if (scope === 'preset' && activePreset) {
-            const saved = await tavernApi.savePresetRegex(activePreset.id, scripts);
-            setData((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    presets: prev.presets.map((p) =>
-                      p.id === activePreset.id
-                        ? {
-                            ...p,
-                            preset: {
-                              ...p.preset,
-                              extensions: { ...(p.preset.extensions ?? {}), regex_scripts: saved },
-                            },
-                          }
-                        : p,
-                    ),
-                  }
-                : prev,
-            );
-          } else if (scope === 'card' && activeCard) {
-            const saved = await tavernApi.saveCardRegex(activeCard.id, scripts);
-            setData((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    cards: prev.cards.map((c) =>
-                      c.id === activeCard.id
-                        ? {
-                            ...c,
-                            card: {
-                              ...c.card,
-                              data: {
-                                ...c.card.data,
-                                extensions: { ...c.card.data.extensions, regex_scripts: saved },
+          const applyLocalRegexState = (nextScripts: RegexScriptData[]) => {
+            if (scope === 'global') {
+              setData((prev) => (prev ? { ...prev, globalRegex: nextScripts } : prev));
+            } else if (scope === 'preset' && activePreset) {
+              setData((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      presets: prev.presets.map((p) =>
+                        p.id === activePreset.id
+                          ? {
+                              ...p,
+                              preset: {
+                                ...p.preset,
+                                extensions: { ...(p.preset.extensions ?? {}), regex_scripts: nextScripts },
                               },
-                            },
-                          }
-                        : c,
-                    ),
-                  }
-                : prev,
-            );
+                            }
+                          : p,
+                      ),
+                    }
+                  : prev,
+              );
+            } else if (scope === 'card' && activeCard) {
+              setData((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      cards: prev.cards.map((c) =>
+                        c.id === activeCard.id
+                          ? {
+                              ...c,
+                              card: {
+                                ...c.card,
+                                data: {
+                                  ...c.card.data,
+                                  extensions: { ...c.card.data.extensions, regex_scripts: nextScripts },
+                                },
+                              },
+                            }
+                          : c,
+                      ),
+                    }
+                  : prev,
+              );
+            }
+          };
+
+          // Optimistic update so toggling regex styles re-renders chat messages immediately
+          applyLocalRegexState(scripts);
+
+          try {
+            if (scope === 'global') {
+              const saved = await tavernApi.saveGlobalRegex(scripts);
+              applyLocalRegexState(saved);
+            } else if (scope === 'preset' && activePreset) {
+              const saved = await tavernApi.savePresetRegex(activePreset.id, scripts);
+              applyLocalRegexState(saved);
+            } else if (scope === 'card' && activeCard) {
+              const saved = await tavernApi.saveCardRegex(activeCard.id, scripts);
+              applyLocalRegexState(saved);
+            }
+          } catch (err) {
+            pushToast('error', `保存正则状态失败：${(err as Error).message}`);
+            void refreshBootstrap();
           }
         }}
         onSavePersonas={async (personas: PersonaRecord[]) => {
