@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  createDefaultContinueQuickPrompts,
   EXTENSION_PROMPT_TYPE,
+  INJECTION_POSITION,
   PERSONA_POSITION,
   type AppSettings,
   type CharacterRecord,
@@ -9,6 +11,8 @@ import {
   type LlmProtocol,
   type PersonaRecord,
   type PostProcessingMode,
+  type PresetContinueSettingsPatch,
+  type PresetPromptUpdatePatch,
   type PresetRecord,
   type RegexScriptData,
   type TavernHelperScript,
@@ -23,7 +27,12 @@ import {
 } from '../../core/preset/parser.js';
 import { normalizeRegexScript } from '../../core/regex/engine.js';
 import { tavernApi } from '../api.js';
+import {
+  ContinueSettingsModal,
+  FALLBACK_CONTINUE_NUDGE_PROMPT,
+} from './ContinueSettingsModal.js';
 import { ImeInput, ImeTextarea } from './ImeFields.js';
+import { PresetPromptModal } from './PresetPromptModal.js';
 
 export type DrawerTab = 'preset' | 'worldbook' | 'regex' | 'channels' | 'persona';
 
@@ -46,6 +55,8 @@ export interface RightDrawerProps {
   onSelectPreset: (id: string) => Promise<void>;
   onUpdatePreset: (rec: PresetRecord) => Promise<void>;
   onTogglePresetPrompt: (identifier: string, enabled?: boolean) => Promise<void>;
+  onUpdatePresetPrompt: (identifier: string, patch: PresetPromptUpdatePatch) => Promise<void>;
+  onUpdatePresetContinue: (patch: PresetContinueSettingsPatch) => Promise<void>;
   onDeletePreset: (id: string) => Promise<void>;
   onImportWorldbook: (file: File) => Promise<void>;
   onUpdateWorldbook: (book: WorldInfoBook) => Promise<void>;
@@ -86,6 +97,8 @@ export const RightDrawer: React.FC<RightDrawerProps> = (props) => {
   const [selectedWbId, setSelectedWbId] = useState<string>('');
   const [promptFilter, setPromptFilter] = useState('');
   const [pinned, setPinned] = useState(false);
+  const [inspectedPromptId, setInspectedPromptId] = useState<string | null>(null);
+  const [continueModalOpen, setContinueModalOpen] = useState(false);
 
   // Custom channel draft state
   const [showNewChannel, setShowNewChannel] = useState(false);
@@ -106,15 +119,21 @@ export const RightDrawer: React.FC<RightDrawerProps> = (props) => {
     modelsCsv: 'deepseek-chat, gpt-4o',
   });
 
-  // Close floating slide-over drawer with Escape key when unpinned
+  // Reset inspected prompt / continue modals when switching active preset
   useEffect(() => {
-    if (!open || pinned) return;
+    setInspectedPromptId(null);
+    setContinueModalOpen(false);
+  }, [activePreset?.id]);
+
+  // Close floating slide-over drawer with Escape key when unpinned (skip while any modal is open)
+  useEffect(() => {
+    if (!open || pinned || inspectedPromptId !== null || continueModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, pinned, onClose]);
+  }, [open, pinned, inspectedPromptId, continueModalOpen, onClose]);
 
   const activeOrder = activePreset ? resolveActivePromptOrder(activePreset.preset) : [];
   const promptMap = new Map((activePreset?.preset.prompts ?? []).map((p) => [p.identifier, p]));
@@ -495,6 +514,39 @@ export const RightDrawer: React.FC<RightDrawerProps> = (props) => {
                       </div>
                     </div>
 
+                    <div className="dsh-st-list-card">
+                      <div className="dsh-st-row">
+                        <div className="dsh-st-topbar-group" style={{ gap: 6 }}>
+                          <strong>续写设置</strong>
+                          <span
+                            className={`dsh-st-badge ${activePreset.preset.continue_prefill ? 'warn' : 'ok'}`}
+                          >
+                            {activePreset.preset.continue_prefill ? '预填模式' : '提示词模式'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="dsh-st-btn dsh-st-btn-xs"
+                          onClick={() => setContinueModalOpen(true)}
+                        >
+                          查看 / 编辑
+                        </button>
+                      </div>
+                      <div
+                        className="dsh-st-continue-preview"
+                        title={
+                          activePreset.preset.continue_prefill
+                            ? '当前启用了 Assistant 预填模式（续写时不使用提示词）'
+                            : activePreset.preset.continue_nudge_prompt || FALLBACK_CONTINUE_NUDGE_PROMPT
+                        }
+                      >
+                        {activePreset.preset.continue_prefill
+                          ? '当前为 Assistant 预填模式（续写时将把上一楼作为预填）。'
+                          : activePreset.preset.continue_nudge_prompt?.trim() ||
+                            `默认：${FALLBACK_CONTINUE_NUDGE_PROMPT}`}
+                      </div>
+                    </div>
+
                     <div className="dsh-st-row">
                       <strong>
                         提示词列表 ({activeOrder.filter((o) => o.enabled).length}/{activeOrder.length})
@@ -515,6 +567,7 @@ export const RightDrawer: React.FC<RightDrawerProps> = (props) => {
                         const hiddenByFilter =
                           promptFilter.trim() &&
                           !label.toLowerCase().includes(promptFilter.trim().toLowerCase());
+                        const isAbs = pr?.injection_position === INJECTION_POSITION.ABSOLUTE;
                         return (
                           <li
                             key={o.identifier}
@@ -524,18 +577,30 @@ export const RightDrawer: React.FC<RightDrawerProps> = (props) => {
                           >
                             <span
                               data-pm-name={label}
-                              style={{
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                                flex: 1,
-                              }}
-                              title={label}
+                              className="dsh-st-pm-name"
+                              title={`${label}（点击查看内容）`}
+                              onClick={() => setInspectedPromptId(o.identifier)}
                             >
                               {pr?.marker ? '📌 ' : ''}
                               {label}
                             </span>
+                            {isAbs && (
+                              <span
+                                className="dsh-st-badge accent"
+                                title={`对话内深度注入 @D${pr?.injection_depth ?? 4}`}
+                              >
+                                @D{pr?.injection_depth ?? 4}
+                              </span>
+                            )}
                             <span className="dsh-st-badge">{pr?.role ?? 'system'}</span>
+                            <button
+                              type="button"
+                              className="dsh-st-btn dsh-st-btn-xs"
+                              title={pr?.marker ? '查看占位符说明' : '查看或编辑提示词内容'}
+                              onClick={() => setInspectedPromptId(o.identifier)}
+                            >
+                              查看
+                            </button>
                             <button
                               type="button"
                               className={`dsh-st-btn dsh-st-btn-xs prompt-manager-toggle-action ${o.enabled ? 'dsh-st-state-on' : 'dsh-st-state-off'}`}
@@ -1238,6 +1303,39 @@ export const RightDrawer: React.FC<RightDrawerProps> = (props) => {
             )}
           </div>
         </aside>
+      )}
+
+      {activePreset && inspectedPromptId !== null && (
+        <PresetPromptModal
+          presetName={activePreset.name}
+          identifier={inspectedPromptId}
+          entry={promptMap.get(inspectedPromptId)}
+          enabled={
+            activeOrder.find((o) => o.identifier === inspectedPromptId)?.enabled ??
+            promptMap.get(inspectedPromptId)?.enabled !== false
+          }
+          onSave={props.onUpdatePresetPrompt}
+          onClose={() => setInspectedPromptId(null)}
+        />
+      )}
+
+      {activePreset && continueModalOpen && (
+        <ContinueSettingsModal
+          presetId={activePreset.id}
+          presetName={activePreset.name}
+          continueNudgePrompt={activePreset.preset.continue_nudge_prompt ?? ''}
+          continuePrefill={Boolean(activePreset.preset.continue_prefill)}
+          quickPrompts={
+            Array.isArray(settings.continueQuickPrompts)
+              ? settings.continueQuickPrompts
+              : createDefaultContinueQuickPrompts()
+          }
+          onSaveContinue={props.onUpdatePresetContinue}
+          onSaveQuickPrompts={async (next) => {
+            await props.onUpdateSettings({ continueQuickPrompts: next });
+          }}
+          onClose={() => setContinueModalOpen(false)}
+        />
       )}
     </>
   );

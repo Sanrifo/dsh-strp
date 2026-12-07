@@ -131,6 +131,29 @@ window.__TH_MESSAGE_ID__ = ${JSON.stringify(messageId)};
   return `${doc}${overrideTail}`;
 }
 
+function stripHtmlCommentsOutsideCode(input: string): string {
+  // Protect <custom-style>, fenced code blocks, and inline code spans before stripping HTML comments.
+  // CommonMark treats any line starting with `<!--` as a Type 2 HTML block (skipping `<p>` wrapping
+  // and inline Markdown). Presets like TGbreak's Anti-Slop prepend `<!-- 反八股：... -->` to every
+  // paragraph; once DOMPurify strips those comments, all paragraphs collapse into one wall of text.
+  const placeholders: string[] = [];
+  const protect = (s: string) => {
+    const idx = placeholders.length;
+    placeholders.push(s);
+    return `\uE002${idx}\uE003`;
+  };
+
+  let text = input
+    .replace(/<custom-style>[\s\S]*?<\/custom-style>/gi, protect)
+    .replace(/```[\s\S]*?```/g, protect)
+    .replace(/`[^`\n]+`/g, protect);
+
+  // Strip closed HTML comments and any trailing unclosed comment (e.g. mid-stream or max_tokens cutoff)
+  text = text.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+
+  return text.replace(/\uE002(\d+)\uE003/g, (_, idx) => placeholders[Number(idx)] ?? '');
+}
+
 function wrapDialogueQuotes(input: string): string {
   // Protect <style>, <custom-style>, fenced code, inline code, and HTML tags before wrapping quotes
   const placeholders: string[] = [];
@@ -180,12 +203,18 @@ export function renderSafeMessageHtml(
     return `<custom-style>${encodeURIComponent(css)}</custom-style>`;
   });
 
-  // 2. Normalize indented HTML lines & `<br>\n` (prevents CommonMark HTML-block breakage & double `<br>`)
+  // 2. Strip HTML comments outside code/<style> so leading `<!-- ... -->` annotations
+  // (e.g. TGbreak anti-slop comments) do not trigger CommonMark HTML-block paragraph collapse.
+  html = stripHtmlCommentsOutsideCode(html);
+
+  // 3. Normalize indented HTML lines, `<br>\n`, and prose immediately following `</details>`
+  // (prevents CommonMark Type 6 HTML blocks from swallowing the first paragraph after `</details>`)
   html = html
     .replace(/^[ \t]+(?=<\/?(?:div|details|summary|table|thead|tbody|tfoot|tr|th|td|section|article|header|footer|nav|aside|ul|ol|li|span|b|i|strong|em|p|hr|style|custom-style|h[1-6]|blockquote)\b)/gim, '')
-    .replace(/(<br\s*\/?>)[ \t]*\r?\n/gi, '$1');
+    .replace(/(<br\s*\/?>)[ \t]*\r?\n/gi, '$1')
+    .replace(/(<\/details>)[ \t]*\r?\n(?![ \t]*(?:\r?\n|<))/gi, '$1\n\n');
 
-  // 3. Dialogue quotes + Marked GFM (without 4-space indented code blocks)
+  // 4. Dialogue quotes + Marked GFM (without 4-space indented code blocks)
   html = wrapDialogueQuotes(html);
   html = rpMarked.parse(html, { async: false }) as string;
 

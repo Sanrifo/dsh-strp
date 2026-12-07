@@ -337,4 +337,30 @@ describe('Safe HTML/CSS Renderer & TavernHelper Runtime (jsdom)', () => {
     expect(sidebarSlot).toBeDefined();
     expect((sidebarSlot?.label as (() => string) | undefined)?.()).toBe('STRP');
   });
+
+  it('preserves paragraph breaks and Markdown when lines start with HTML comments (e.g. TGbreak anti-slop)', () => {
+    const raw = [
+      '<details><summary>剧情推演</summary>思考内容</details>',
+      '<!-- 反八股：起手 -->第一段正文，带**加粗**与“对白”。',
+      '',
+      '<!-- 反八股：承接 -->第二段正文，<!-- 句中注释 -->继续叙述。',
+      '',
+      '行内代码示例 `<!-- keep-inline -->` 与下方代码块：',
+      '',
+      '```html',
+      '<!-- keep-fenced -->',
+      '```',
+      '',
+      '<!-- 未闭合尾部注释',
+    ].join('\n');
+
+    const html = renderSafeMessageHtml(raw, { scopeClass: 'dsh-st-mes-text', window });
+
+    expect(html).toContain('<p>第一段正文，带<strong>加粗</strong>与<q>“对白”</q>。</p>');
+    expect(html).toContain('<p>第二段正文，继续叙述。</p>');
+    expect(html).not.toContain('反八股');
+    expect(html).not.toContain('未闭合尾部注释');
+    expect(html).toContain('&lt;!-- keep-inline --&gt;');
+    expect(html).toContain('&lt;!-- keep-fenced --&gt;');
+  });
 });

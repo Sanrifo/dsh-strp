@@ -440,12 +440,22 @@ export function assembleChatCompletionPrompt(input: PromptAssemblyInput): Prompt
   // Now that preset `{{setvar}}` macros have run, `TG-别关V2.1.6` can read `{{getvar::supernsfw}}`!
   const coreChat = rawMessages.filter((m) => !m.is_system);
   const isContinue = generationType === 'continue';
+  const lastCore = coreChat.at(-1);
+  const lastCoreIsAssistant =
+    Boolean(lastCore) && !lastCore!.is_user && lastCore!.extra?.type !== 'narrator';
+  // When regenerating/swiping an AI floor that directly follows another assistant floor
+  // (e.g. a floor created by `continue`), reuse continue control prompts so strict APIs
+  // do not receive a bare trailing assistant message.
+  const applyContinueControl =
+    lastCoreIsAssistant &&
+    (isContinue || generationType === 'regenerate' || generationType === 'swipe');
+  const willContinuePrefill = applyContinueControl && Boolean(preset.continue_prefill);
   const namesBehavior = preset.names_behavior ?? NAMES_BEHAVIOR.DEFAULT;
 
   const formattedHistory: NormalizedMessage[] = [];
   for (let idx = 0; idx < coreChat.length; idx++) {
     const m = coreChat[idx];
-    const depth = coreChat.length - idx - (isContinue ? 2 : 1);
+    const depth = coreChat.length - idx - (willContinuePrefill ? 2 : 1);
     const isNarrator = m.extra?.type === 'narrator';
     const placement = isNarrator
       ? REGEX_PLACEMENT.SLASH_COMMAND
@@ -483,11 +493,11 @@ export function assembleChatCompletionPrompt(input: PromptAssemblyInput): Prompt
     formattedHistory.push({ role, content: text, ...(name ? { name } : {}) });
   }
 
-  // Control prompts (continue prefill / impersonate / quiet / assistant_prefill)
+  // Control prompts (continue prefill / continue nudge / impersonate / quiet / assistant_prefill)
   const controlPrompts: NormalizedMessage[] = [];
   let poppedForContinuePrefill: NormalizedMessage | undefined;
 
-  if (isContinue && preset.continue_prefill && formattedHistory.length > 0) {
+  if (willContinuePrefill && formattedHistory.length > 0) {
     poppedForContinuePrefill = formattedHistory.pop();
     if (poppedForContinuePrefill) {
       const prefillText = `${preset.assistant_prefill ?? ''}${poppedForContinuePrefill.content}`;
@@ -497,7 +507,7 @@ export function assembleChatCompletionPrompt(input: PromptAssemblyInput): Prompt
         identifier: 'continuePrefill',
       });
     }
-  } else if (isContinue && !preset.continue_prefill) {
+  } else if (applyContinueControl && !preset.continue_prefill) {
     const nudge = evaluateMacros(
       preset.continue_nudge_prompt || '[Continue your last message without repeating its original content.]',
       effectiveMacroCtx,
@@ -521,7 +531,7 @@ export function assembleChatCompletionPrompt(input: PromptAssemblyInput): Prompt
       content: evaluateMacros(quietPrompt, effectiveMacroCtx),
       identifier: 'quietPrompt',
     });
-  } else if (!isContinue && preset.assistant_prefill?.trim()) {
+  } else if (!applyContinueControl && preset.assistant_prefill?.trim()) {
     controlPrompts.push({
       role: 'assistant',
       content: evaluateMacros(preset.assistant_prefill, effectiveMacroCtx),

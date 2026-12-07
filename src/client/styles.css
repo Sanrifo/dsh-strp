@@ -682,6 +682,12 @@
   border-color: rgba(91, 140, 255, 0.4);
 }
 
+.dsh-st-badge.warn {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+}
+
 /* Prompt Manager List (ST DOM Contract) */
 #completion_prompt_manager_list {
   list-style: none;
@@ -703,6 +709,21 @@
   border-left: 3px solid #22c55e;
   background: rgba(34, 197, 94, 0.05);
   font-size: 12px;
+}
+
+#completion_prompt_manager_list li .dsh-st-pm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+#completion_prompt_manager_list li .dsh-st-pm-name:hover {
+  color: #93b4ff;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 #completion_prompt_manager_list li.completion_prompt_manager_prompt_disabled {
@@ -750,6 +771,143 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.dsh-st-modal-footer {
+  padding: 10px 16px;
+  border-top: 1px solid var(--st-border);
+  background: rgba(0, 0, 0, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dsh-st-prompt-modal {
+  width: min(860px, 94vw);
+  max-height: 88vh;
+}
+
+.dsh-st-prompt-viewer {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--st-border);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--st-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  min-height: 220px;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.dsh-st-prompt-editor {
+  min-height: 280px;
+  max-height: 52vh;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.dsh-st-discard-banner {
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dsh-st-discard-banner.error {
+  border-color: rgba(239, 83, 80, 0.5);
+  background: rgba(239, 83, 80, 0.14);
+  color: #fca5a5;
+}
+
+.dsh-st-continue-preview {
+  font-size: 11.5px;
+  color: var(--st-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+  line-height: 1.45;
+}
+
+.dsh-st-quick-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dsh-st-quick-item {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--st-border);
+  border-radius: 999px;
+  background: var(--st-surface-2);
+  overflow: hidden;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.dsh-st-quick-item.active {
+  border-color: rgba(91, 140, 255, 0.65);
+  background: var(--st-accent-soft);
+}
+
+.dsh-st-quick-apply {
+  border: none;
+  background: transparent;
+  color: var(--st-text);
+  padding: 4px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dsh-st-quick-apply:hover:not(:disabled) {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.dsh-st-quick-action {
+  border: none;
+  border-left: 1px solid var(--st-border);
+  background: transparent;
+  color: var(--st-muted);
+  padding: 4px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dsh-st-quick-action:hover:not(:disabled) {
+  color: var(--st-text);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.dsh-st-quick-action.danger:hover:not(:disabled) {
+  color: #ff8a80;
+  background: rgba(239, 83, 80, 0.18);
+}
+
+.dsh-st-quick-form {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--st-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 /* Toasts (toastr bridge) */

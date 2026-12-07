@@ -11,6 +11,8 @@ import type {
   LlmChannelPublicDTO,
   NormalizedMessage,
   PersonaRecord,
+  PresetContinueSettingsPatch,
+  PresetPromptUpdatePatch,
   PresetRecord,
   RegexScriptData,
   StreamEvent,
@@ -98,6 +100,19 @@ export const tavernApi = {
     requestJson<PresetRecord>(`/presets/${encodeURIComponent(id)}/toggle-prompt`, {
       method: 'POST',
       body: JSON.stringify({ identifier, enabled }),
+    }),
+  updatePresetPrompt: (id: string, identifier: string, patch: PresetPromptUpdatePatch) =>
+    requestJson<PresetRecord>(
+      `/presets/${encodeURIComponent(id)}/prompts/${encodeURIComponent(identifier)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      },
+    ),
+  updatePresetContinue: (id: string, patch: PresetContinueSettingsPatch) =>
+    requestJson<PresetRecord>(`/presets/${encodeURIComponent(id)}/continue`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
     }),
   deletePreset: (id: string) =>
     requestJson<{ ok: boolean }>(`/presets/${encodeURIComponent(id)}`, { method: 'DELETE' }),

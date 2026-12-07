@@ -362,6 +362,57 @@ export interface PresetPromptEntry {
   extension?: boolean;
 }
 
+export interface PresetPromptUpdatePatch {
+  name?: string;
+  role?: PromptRole;
+  content?: string;
+  enabled?: boolean;
+  injection_position?: number;
+  injection_depth?: number;
+  injection_order?: number;
+  forbid_overrides?: boolean;
+}
+
+export interface PresetContinueSettingsPatch {
+  continue_nudge_prompt?: string;
+  continue_prefill?: boolean;
+}
+
+export interface ContinueQuickPrompt {
+  id: string;
+  label: string;
+  content: string;
+}
+
+export const DEFAULT_CONTINUE_QUICK_PROMPTS: ReadonlyArray<ContinueQuickPrompt> = [
+  {
+    id: 'default-novel',
+    label: '小说视角推进（代演 {{user}}）',
+    content:
+      '[请以小说叙事视角自然承接上一轮剧情继续往下推进，可根据情节需要自然描写{{user}}的反应、心理与对话，不要重复前文已写过的内容，保持原有文风与输出格式。]',
+  },
+  {
+    id: 'default-solo',
+    label: '单人对话（不代演 {{user}}）',
+    content:
+      '[{{user}}暂未行动或发言。请聚焦环境变化与其他角色的反应继续推进剧情，不要重复前文已写过的内容，不要代替{{user}}说话或做决定，保持原有文风与输出格式。]',
+  },
+  {
+    id: 'default-minimal',
+    label: '精简推进（通用）',
+    content: '[请自然承接上一轮内容继续推进剧情，不要重复前文，保持原有文风与输出格式。]',
+  },
+  {
+    id: 'default-en',
+    label: '原版英文（ST 默认）',
+    content: '[Continue your last message without repeating its original content.]',
+  },
+];
+
+export function createDefaultContinueQuickPrompts(): ContinueQuickPrompt[] {
+  return DEFAULT_CONTINUE_QUICK_PROMPTS.map((item) => ({ ...item }));
+}
+
 export interface PromptOrderItem {
   identifier: string;
   enabled: boolean;
@@ -683,6 +734,7 @@ export interface AppSettings {
   worldInfo: WorldInfoSettings;
   authorsNote: AuthorsNoteConfig;
   globalScripts: TavernHelperScript[];
+  continueQuickPrompts?: ContinueQuickPrompt[];
 }
 
 export interface TrustState {

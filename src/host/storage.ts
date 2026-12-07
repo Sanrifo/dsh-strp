@@ -11,12 +11,14 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
+  createDefaultContinueQuickPrompts,
   EXTENSION_PROMPT_TYPE,
   PERSONA_POSITION,
   type AppSettings,
   type CharacterRecord,
   type ChatDocument,
   type ChatSummary,
+  type ContinueQuickPrompt,
   type LlmChannelProfile,
   type PersonaRecord,
   type PresetRecord,
@@ -84,6 +86,7 @@ export function createDefaultSettings(): AppSettings {
       allowWIScan: false,
     },
     globalScripts: [],
+    continueQuickPrompts: createDefaultContinueQuickPrompts(),
   };
 }
 
@@ -131,6 +134,18 @@ export class TavernStorage {
       worldInfo: { ...defaults.worldInfo, ...(stored.worldInfo ?? {}) },
       authorsNote: { ...defaults.authorsNote, ...(stored.authorsNote ?? {}) },
       globalScripts: Array.isArray(stored.globalScripts) ? stored.globalScripts : [],
+      continueQuickPrompts: Array.isArray(stored.continueQuickPrompts)
+        ? stored.continueQuickPrompts.filter(
+            (q): q is ContinueQuickPrompt =>
+              Boolean(
+                q &&
+                  typeof q === 'object' &&
+                  typeof q.id === 'string' &&
+                  typeof q.label === 'string' &&
+                  typeof q.content === 'string',
+              ),
+          )
+        : createDefaultContinueQuickPrompts(),
     };
   }
 

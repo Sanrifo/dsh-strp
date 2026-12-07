@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  INJECTION_POSITION,
   REGEX_PLACEMENT,
   type AppSettings,
   type BootstrapPayload,
@@ -17,6 +18,9 @@ import {
   type LlmChannelPublicDTO,
   type NormalizedMessage,
   type PersonaRecord,
+  type PresetContinueSettingsPatch,
+  type PresetPromptEntry,
+  type PresetPromptUpdatePatch,
   type PresetRecord,
   type RegexScriptData,
   type StreamEvent,
@@ -496,6 +500,106 @@ export class TavernApiController {
         this.storage.saveSettings(settings);
 
         sendJson(res, 200, record);
+        return;
+      }
+
+      const presetPromptMatch = path.match(/^\/presets\/([^/]+)\/prompts\/([^/]+)$/);
+      if (presetPromptMatch && method === 'PUT') {
+        const presetId = decodeURIComponent(presetPromptMatch[1]);
+        const identifier = decodeURIComponent(presetPromptMatch[2]);
+        const existing = this.storage.getPreset(presetId);
+        if (!existing) {
+          sendError(res, 404, 'Preset not found');
+          return;
+        }
+
+        const body = await readJsonBody<PresetPromptUpdatePatch>(req);
+        if (!Array.isArray(existing.preset.prompts)) {
+          existing.preset.prompts = [];
+        }
+        const order = resolveActivePromptOrder(existing.preset);
+        const orderItem = order.find((o) => o.identifier === identifier);
+        let target = existing.preset.prompts.find((p) => p.identifier === identifier);
+
+        if (!target && !orderItem) {
+          sendError(res, 404, 'Prompt entry not found');
+          return;
+        }
+
+        if (target?.marker && body.content !== undefined) {
+          sendError(res, 400, 'Cannot edit content of built-in marker prompt');
+          return;
+        }
+
+        if (!target) {
+          const created: PresetPromptEntry = {
+            identifier,
+            name: typeof body.name === 'string' && body.name.trim() ? body.name.trim() : identifier,
+            role: 'system',
+            content: '',
+            enabled: orderItem?.enabled ?? true,
+            injection_position: INJECTION_POSITION.RELATIVE,
+            injection_depth: 4,
+            injection_order: 100,
+          };
+          existing.preset.prompts.push(created);
+          target = created;
+        }
+
+        if (typeof body.name === 'string') {
+          const trimmed = body.name.trim();
+          if (trimmed) target.name = trimmed;
+        }
+        if (body.role === 'system' || body.role === 'user' || body.role === 'assistant') {
+          target.role = body.role;
+        }
+        if (typeof body.content === 'string' && !target.marker) {
+          target.content = body.content;
+        }
+        if (
+          body.injection_position === INJECTION_POSITION.RELATIVE ||
+          body.injection_position === INJECTION_POSITION.ABSOLUTE
+        ) {
+          target.injection_position = body.injection_position;
+        }
+        if (typeof body.injection_depth === 'number' && Number.isFinite(body.injection_depth)) {
+          target.injection_depth = Math.max(0, Math.floor(body.injection_depth));
+        }
+        if (typeof body.injection_order === 'number' && Number.isFinite(body.injection_order)) {
+          target.injection_order = Math.floor(body.injection_order);
+        }
+        if (typeof body.forbid_overrides === 'boolean') {
+          target.forbid_overrides = body.forbid_overrides;
+        }
+        if (typeof body.enabled === 'boolean') {
+          target.enabled = body.enabled;
+          if (orderItem) {
+            orderItem.enabled = body.enabled;
+          }
+        }
+
+        const saved = this.storage.savePreset(existing);
+        sendJson(res, 200, saved);
+        return;
+      }
+
+      const presetContinueMatch = path.match(/^\/presets\/([^/]+)\/continue$/);
+      if (presetContinueMatch && method === 'PUT') {
+        const presetId = decodeURIComponent(presetContinueMatch[1]);
+        const existing = this.storage.getPreset(presetId);
+        if (!existing) {
+          sendError(res, 404, 'Preset not found');
+          return;
+        }
+        const body = await readJsonBody<PresetContinueSettingsPatch>(req);
+        if (typeof body.continue_nudge_prompt === 'string') {
+          existing.preset.continue_nudge_prompt = body.continue_nudge_prompt;
+        }
+        if (typeof body.continue_prefill === 'boolean') {
+          existing.preset.continue_prefill = body.continue_prefill;
+        }
+        const saved = this.storage.savePreset(existing);
+        sendJson(res, 200, saved);
         return;
       }
 
@@ -1152,7 +1256,7 @@ export class TavernApiController {
 
       const genType = body.generationType ?? 'normal';
       const assembled = this.prepareAssembly({ ...body, modelName: model }, false);
-      const { chat, card, preset, persona, dryRun, nextTimedWorldInfo, variableStore, orderedRegex } = assembled;
+      const { chat, card, persona, dryRun, nextTimedWorldInfo, variableStore, orderedRegex } = assembled;
 
       // Persist user message immediately if normal send
       if (body.userInput !== undefined && genType === 'normal') {
@@ -1160,6 +1264,7 @@ export class TavernApiController {
       }
 
       // Compute target message slot & swipeId
+      // Note: `continue` intentionally appends a brand-new AI floor instead of mutating the previous floor.
       let targetIdx = chat.messages.length;
       let swipeId = 0;
       if (genType === 'swipe' && chat.messages.length > 0 && !chat.messages.at(-1)!.is_user) {
@@ -1167,7 +1272,7 @@ export class TavernApiController {
         const target = chat.messages[targetIdx];
         if (!Array.isArray(target.swipes)) target.swipes = [target.mes];
         swipeId = target.swipes.length;
-      } else if ((genType === 'regenerate' || genType === 'continue') && chat.messages.length > 0 && !chat.messages.at(-1)!.is_user) {
+      } else if (genType === 'regenerate' && chat.messages.length > 0 && !chat.messages.at(-1)!.is_user) {
         targetIdx = chat.messages.length - 1;
         swipeId = chat.messages[targetIdx].swipe_id ?? 0;
       }
@@ -1255,18 +1360,6 @@ export class TavernApiController {
             : {};
           target.variables.push(prevFloorVars);
           switchMessageSwipe(target, target.swipes.length - 1);
-          finalMsg = target;
-        } else if (genType === 'continue' && targetIdx < chat.messages.length) {
-          const target = chat.messages[targetIdx];
-          const postfix = preset.continue_postfix ?? ' ';
-          const nextText = `${target.mes}${target.mes && fullText ? postfix : ''}${fullText}`;
-          target.mes = nextText;
-          if (Array.isArray(target.swipes)) {
-            target.swipes[target.swipe_id ?? 0] = nextText;
-          }
-          if (fullReasoning) {
-            target.extra = { ...(target.extra ?? {}), reasoning: `${target.extra?.reasoning ?? ''}\n${fullReasoning}`.trim() };
-          }
           finalMsg = target;
         } else if (genType === 'regenerate' && targetIdx < chat.messages.length) {
           const target = chat.messages[targetIdx];

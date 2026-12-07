@@ -328,7 +328,29 @@ export const TavernWorkspace: React.FC = () => {
               }
               setData((prev) => {
                 if (!prev) return prev;
-                return { ...prev, activeChat: evt.chat };
+                if (!evt.chat?.id) return { ...prev, activeChat: evt.chat };
+                const summaries = prev.chatsByCard[evt.chat.cardId] ?? [];
+                const last = evt.chat.messages.at(-1);
+                const nextSummary = {
+                  id: evt.chat.id,
+                  cardId: evt.chat.cardId,
+                  title: evt.chat.title,
+                  messageCount: evt.chat.messages.length,
+                  lastMessagePreview: (last?.mes ?? '').slice(0, 120),
+                  updatedAt: evt.chat.updatedAt,
+                  mainChat: evt.chat.header.chat_metadata.main_chat,
+                };
+                const exists = summaries.some((s) => s.id === evt.chat.id);
+                return {
+                  ...prev,
+                  activeChat: evt.chat,
+                  chatsByCard: {
+                    ...prev.chatsByCard,
+                    [evt.chat.cardId]: exists
+                      ? summaries.map((s) => (s.id === evt.chat.id ? nextSummary : s))
+                      : [nextSummary, ...summaries],
+                  },
+                };
               });
               void bridgeRef.current?.eventEmit(TAVERN_EVENTS.MESSAGE_RECEIVED, evt.messageIndex);
               void bridgeRef.current?.eventEmit(TAVERN_EVENTS.GENERATION_ENDED, evt.messageIndex);
@@ -1133,6 +1155,7 @@ export const TavernWorkspace: React.FC = () => {
                     <div className="dsh-st-mes-header">
                       <div className="dsh-st-mes-author">
                         <span>{activeCard.name}</span>
+                        <span className="dsh-st-mes-floor">#{activeChat.messages.length}</span>
                         <span className="dsh-st-badge accent">生成中...</span>
                       </div>
                     </div>
@@ -1289,6 +1312,33 @@ export const TavernWorkspace: React.FC = () => {
           setData((prev) =>
             prev ? { ...prev, presets: prev.presets.map((p) => (p.id === saved.id ? saved : p)) } : prev,
           );
+        }}
+        onUpdatePresetPrompt={async (identifier, patch) => {
+          if (!activePreset) return;
+          try {
+            const saved = await tavernApi.updatePresetPrompt(activePreset.id, identifier, patch);
+            setData((prev) =>
+              prev ? { ...prev, presets: prev.presets.map((p) => (p.id === saved.id ? saved : p)) } : prev,
+            );
+            const updatedEntry = saved.preset.prompts.find((p) => p.identifier === identifier);
+            pushToast('success', `已保存预设条目「${updatedEntry?.name ?? identifier}」`);
+          } catch (err) {
+            pushToast('error', `保存预设条目失败：${(err as Error).message}`);
+            throw err;
+          }
+        }}
+        onUpdatePresetContinue={async (patch) => {
+          if (!activePreset) return;
+          try {
+            const saved = await tavernApi.updatePresetContinue(activePreset.id, patch);
+            setData((prev) =>
+              prev ? { ...prev, presets: prev.presets.map((p) => (p.id === saved.id ? saved : p)) } : prev,
+            );
+            pushToast('success', `已保存预设「${saved.name}」的续写设置`);
+          } catch (err) {
+            pushToast('error', `保存续写设置失败：${(err as Error).message}`);
+            throw err;
+          }
         }}
         onDeletePreset={async (id) => {
           await tavernApi.deletePreset(id);
