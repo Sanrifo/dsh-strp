@@ -107,11 +107,20 @@ const FrontendIframe: React.FC<{ html: string; messageId: number; blockIdx: numb
 
 export const MessageContent: React.FC<MessageContentProps> = React.memo(
   ({ text, messageId, scriptsTrusted, streaming = false, onRequestTrust }) => {
-    const segments = useMemo(() => segmentMessageForRendering(text), [text]);
+    const renderedSegments = useMemo(() => {
+      return segmentMessageForRendering(text).map((seg) =>
+        seg.kind === 'iframe_frontend'
+          ? seg
+          : {
+              kind: 'html_markdown' as const,
+              html: renderSafeMessageHtml(seg.text, { scopeClass: 'dsh-st-mes-text' }),
+            },
+      );
+    }, [text]);
 
     return (
       <div className="dsh-st-mes-text">
-        {segments.map((seg, idx) => {
+        {renderedSegments.map((seg, idx) => {
           if (seg.kind === 'iframe_frontend') {
             if (streaming) {
               return (
@@ -141,12 +150,11 @@ export const MessageContent: React.FC<MessageContentProps> = React.memo(
             return <FrontendIframe key={`iframe-${idx}`} html={seg.html} messageId={messageId} blockIdx={idx} />;
           }
 
-          const html = renderSafeMessageHtml(seg.text, { scopeClass: 'dsh-st-mes-text' });
           return (
             <div
               key={`md-${idx}`}
               className="dsh-st-md-block"
-              dangerouslySetInnerHTML={{ __html: html }}
+              dangerouslySetInnerHTML={{ __html: seg.html }}
             />
           );
         })}

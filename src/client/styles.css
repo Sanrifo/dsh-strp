@@ -12,6 +12,7 @@
   --st-warn: #f59e0b;
 
   display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -27,10 +28,18 @@
   box-sizing: border-box;
 }
 
+.dsh-st-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
 /* Left Sidebar: Cards & Chats */
 .dsh-st-left {
-  width: 260px;
-  min-width: 220px;
+  width: 248px;
+  min-width: 210px;
   border-right: 1px solid var(--st-border);
   background: var(--st-surface);
   display: flex;
@@ -38,19 +47,10 @@
   overflow: hidden;
 }
 
-.dsh-st-left-header {
-  padding: 12px;
-  border-bottom: 1px solid var(--st-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.dsh-st-brand {
-  font-weight: 700;
-  font-size: 14px;
-  letter-spacing: 0.3px;
+.dsh-st-left-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--st-muted);
 }
 
 .dsh-st-scroll {
@@ -185,7 +185,9 @@
 }
 
 .dsh-st-topbar {
-  padding: 10px 14px;
+  min-height: 46px;
+  padding: 8px 14px;
+  padding-left: max(14px, var(--st-safe-left, 0px));
   border-bottom: 1px solid var(--st-border);
   background: var(--st-surface);
   display: flex;
@@ -193,6 +195,27 @@
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.dsh-st-topbar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 14px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-st-preset-pill {
+  cursor: pointer;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dsh-st-topbar-group {
@@ -913,7 +936,7 @@
 /* Toasts (toastr bridge) */
 .dsh-st-toasts {
   position: fixed;
-  top: 16px;
+  top: 56px;
   right: 16px;
   z-index: 10000;
   display: flex;

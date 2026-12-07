@@ -75,7 +75,7 @@ export function apply(ctx: DshClientCtxLike): void {
         name: 'main',
         key: PANEL_ID,
       },
-      () => React.createElement(TavernWorkspace),
+      () => React.createElement(TavernWorkspace, { hostMode: 'dsh' }),
     );
     const offSidebar = ctx.slots.register(
       {

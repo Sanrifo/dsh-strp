@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   REGEX_PLACEMENT,
   type AppSettings,
@@ -41,7 +41,37 @@ interface ToastItem {
   message: string;
 }
 
-export const TavernWorkspace: React.FC = () => {
+export interface TavernWorkspaceProps {
+  hostMode?: 'dsh' | 'standalone';
+}
+
+/**
+ * Compute horizontal left inset (px) needed by the unified topbar so it never collides with
+ * macOS window traffic lights or DSH's floating sidebar controls (`[|]` + new-chat button)
+ * when DSH's outer sidebar is collapsed or animating shut.
+ * Pure geometry on `rootEl` only (zero DOM scans, zero React re-renders).
+ */
+export function computeHostTopLeftInset(params: {
+  rootEl: HTMLElement;
+  hostMode: 'dsh' | 'standalone';
+  isMac: boolean;
+}): number {
+  const { rootEl, hostMode, isMac } = params;
+  if (hostMode !== 'dsh') return 0;
+
+  const rootRect = rootEl.getBoundingClientRect();
+  // No overlap if the plugin starts below a host titlebar.
+  if (rootRect.top >= 44) return 0;
+
+  // macOS Desktop: traffic lights (~0..80) + sidebar toggle + new-chat button (~88..160) + 16px gap = 176px.
+  // Non-macOS DSH: sidebar toggle + new-chat button (~0..82) + 14px gap = 96px.
+  const safeRight = isMac ? 176 : 96;
+  if (rootRect.left >= safeRight) return 0;
+
+  return Math.max(0, Math.ceil(safeRight - rootRect.left));
+}
+
+export const TavernWorkspace: React.FC<TavernWorkspaceProps> = ({ hostMode = 'standalone' }) => {
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [leftOpen, setLeftOpen] = useState(true);
@@ -59,6 +89,7 @@ export const TavernWorkspace: React.FC = () => {
   const [dynamicInjections, setDynamicInjections] = useState<DynamicPromptInjection[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const cardFileRef = useRef<HTMLInputElement>(null);
   const chatImportRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -100,6 +131,42 @@ export const TavernWorkspace: React.FC = () => {
       }
     };
   }, [refreshBootstrap]);
+
+  // Synchronously update `--st-safe-left` directly on the root DOM node (before paint & on every
+  // ResizeObserver tick) with zero React state updates and zero transition lag, so the topbar
+  // tracks DSH sidebar collapse pixel-for-pixel without flicker or main-thread jank.
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    if (hostMode !== 'dsh') {
+      el.style.removeProperty('--st-safe-left');
+      return;
+    }
+
+    const isMac =
+      typeof navigator !== 'undefined' &&
+      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+
+    let lastInset = -1;
+    const applyInset = () => {
+      const next = computeHostTopLeftInset({ rootEl: el, hostMode, isMac });
+      if (next !== lastInset) {
+        lastInset = next;
+        el.style.setProperty('--st-safe-left', next > 0 ? `${next}px` : '0px');
+      }
+    };
+
+    applyInset();
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(applyInset) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', applyInset);
+
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', applyInset);
+    };
+  }, [hostMode, loading]);
 
   // Derived active records
   const settings = data?.settings;
@@ -650,7 +717,7 @@ export const TavernWorkspace: React.FC = () => {
     }
   };
 
-  const handleTrustBothActive = async () => {
+  const handleTrustBothActive = useCallback(async () => {
     if (activePreset && presetThScripts.length > 0 && !presetTrusted) {
       const t = await tavernApi.setTrust('preset', activePreset.id, activePreset.name, true);
       setData((prev) => (prev ? { ...prev, trust: t } : prev));
@@ -660,33 +727,43 @@ export const TavernWorkspace: React.FC = () => {
       setData((prev) => (prev ? { ...prev, trust: t } : prev));
     }
     pushToast('success', '已授予当前角色卡/预设酒馆助手脚本运行权限');
-  };
+  }, [activePreset, presetThScripts.length, presetTrusted, activeCard, cardTrusted, pushToast]);
 
-  // Format a message for display (Greeting macro substitution + Display Regex `markdownOnly`)
-  const formatDisplayText = useCallback(
-    (msg: ChatMessage, msgIdx: number, allMessages: ChatMessage[]): string => {
-      if (!data) return msg.mes;
-      const store = new VariableStore({
-        global: data.globalVariables,
-        chat: activeChat?.header.chat_metadata.variables ?? {},
-        messages: allMessages,
-      });
-      const macroCtx: MacroContext = {
-        userName: activePersona?.name ?? 'User',
-        charName: activeCard?.name ?? msg.name,
-        card: activeCard?.card,
-        personaDescription: activePersona?.description ?? '',
-        modelName: settings?.activeModel,
-        messages: allMessages,
-        variables: store,
-      };
+  const handleRequestTrust = useCallback(() => {
+    void handleTrustBothActive();
+  }, [handleTrustBothActive]);
+
+  // Memoize formatted display text for all chat floors so typing, drawer toggles, or streaming
+  // never re-run regexes & macros across historical messages.
+  const formattedMessages = useMemo(() => {
+    if (!data || !activeChat) return [];
+    const allMessages = activeChat.messages;
+    const store = new VariableStore({
+      global: data.globalVariables,
+      chat: activeChat.header.chat_metadata.variables ?? {},
+      messages: allMessages,
+    });
+    const macroCtx: MacroContext = {
+      userName: activePersona?.name ?? 'User',
+      charName: activeCard?.name ?? 'Character',
+      card: activeCard?.card,
+      personaDescription: activePersona?.description ?? '',
+      modelName: settings?.activeModel,
+      messages: allMessages,
+      variables: store,
+    };
+    const usable = allMessages.filter((m) => !m.is_system);
+    const usableDepth = new Map<ChatMessage, number>();
+    for (let i = 0; i < usable.length; i++) {
+      usableDepth.set(usable[i], usable.length - i - 1);
+    }
+
+    return allMessages.map((msg, msgIdx) => {
       let text = msg.mes;
       if (msgIdx === 0 && !msg.is_user) {
-        text = evaluateMacros(text, macroCtx);
+        text = evaluateMacros(text, { ...macroCtx, charName: activeCard?.name ?? msg.name });
       }
-      const usable = allMessages.filter((m) => !m.is_system);
-      const posInUsable = usable.indexOf(msg);
-      const depth = posInUsable !== -1 ? usable.length - posInUsable - 1 : 0;
+      const depth = usableDepth.get(msg) ?? 0;
       const placement =
         msg.extra?.type === 'narrator'
           ? REGEX_PLACEMENT.SLASH_COMMAND
@@ -700,9 +777,8 @@ export const TavernWorkspace: React.FC = () => {
         depth,
         characterOverride: msg.is_user ? undefined : msg.name,
       }).text;
-    },
-    [data, activeChat, activePersona, activeCard, settings?.activeModel, orderedRegex],
-  );
+    });
+  }, [data, activeChat, activePersona, activeCard, settings?.activeModel, orderedRegex]);
 
   // Format live streaming AI output with Display Regex (`markdownOnly`, depth=0)
   // Enables streaming-aware regexes like TGbreak's `TG-一拳超人` (unclosed `<draft_notes>`)
@@ -733,7 +809,7 @@ export const TavernWorkspace: React.FC = () => {
 
   if (loading || !data || !settings) {
     return (
-      <div className="dsh-st-root">
+      <div className="dsh-st-root" ref={rootRef}>
         <div className="dsh-st-empty">正在加载酒馆 RP 工作台...</div>
       </div>
     );
@@ -742,9 +818,39 @@ export const TavernWorkspace: React.FC = () => {
   const cardChats = activeCard ? data.chatsByCard[activeCard.id] ?? [] : [];
 
   return (
-    <div className="dsh-st-root">
+    <div className="dsh-st-root" ref={rootRef}>
       {/* Background TavernHelper Script Host */}
       <ScriptHost scripts={activeBackgroundScripts} />
+
+      {/* Always-mounted file pickers (accessible even when left sidebar is collapsed) */}
+      <input
+        ref={cardFileRef}
+        type="file"
+        accept=".png,.json"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleImportCard(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={chatImportRef}
+        type="file"
+        accept=".jsonl"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && activeCard) {
+            void tavernApi.importChatFile(activeCard.id, f).then(async (doc) => {
+              await refreshBootstrap();
+              setData((prev) => (prev ? { ...prev, activeChat: doc } : prev));
+              pushToast('success', '已导入 .jsonl 聊天记录');
+            });
+          }
+          e.target.value = '';
+        }}
+      />
 
       {/* Toast Stack (bridged from window.toastr) */}
       <div className="dsh-st-toasts">
@@ -756,195 +862,181 @@ export const TavernWorkspace: React.FC = () => {
         ))}
       </div>
 
-      {/* LEFT SIDEBAR: Character Cards & Chats */}
-      {leftOpen && (
-      <aside className="dsh-st-left">
-        <div className="dsh-st-left-header">
-          <span className="dsh-st-brand">🍺 酒馆 RP</span>
+      {/* UNIFIED FULL-WIDTH TOPBAR (automatically clears macOS traffic lights & DSH collapsed sidebar toggle) */}
+      <header className="dsh-st-topbar">
+        <div className="dsh-st-topbar-group" style={{ minWidth: 0 }}>
           <button
             type="button"
-            className="dsh-st-btn dsh-st-btn-primary dsh-st-btn-xs"
-            onClick={() => cardFileRef.current?.click()}
+            className="dsh-st-btn dsh-st-btn-xs"
+            title={leftOpen ? '收起角色与对话栏' : '展开角色与对话栏'}
+            aria-label={leftOpen ? '收起角色与对话栏' : '展开角色与对话栏'}
+            onClick={() => setLeftOpen(!leftOpen)}
           >
-            + 导入角色卡
+            {leftOpen ? '◧' : '☰'}
           </button>
-          <input
-            ref={cardFileRef}
-            type="file"
-            accept=".png,.json"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void handleImportCard(f);
-              e.target.value = '';
-            }}
-          />
-        </div>
-
-        <div className="dsh-st-scroll">
-          <div className="dsh-st-section-label">
-            <span>角色卡 ({data.cards.length})</span>
-          </div>
-          {data.cards.map((card) => (
-            <div
-              key={card.id}
-              className={`dsh-st-card-item ${activeCard?.id === card.id ? 'active' : ''}`}
-              onClick={() => void handleSelectCard(card)}
+          <span className="dsh-st-topbar-title" title={activeCard?.name ?? '酒馆 RP'}>
+            <span aria-hidden="true">🍺</span>
+            <span>{activeCard?.name ?? '酒馆 RP'}</span>
+          </span>
+          {activePreset && (
+            <button
+              type="button"
+              className="dsh-st-badge accent dsh-st-preset-pill"
+              title={`点击打开预设管理：${activePreset.name}`}
+              onClick={() => {
+                setDrawerTab('preset');
+                setDrawerOpen(true);
+              }}
             >
-              {card.avatarFile ? (
-                <img className="dsh-st-avatar" src={tavernApi.avatarUrl(card.id)} alt={card.name} />
-              ) : (
-                <div className="dsh-st-avatar">{card.name.slice(0, 1)}</div>
-              )}
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {card.name}
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--st-muted)' }}>
-                  {card.card.spec === 'chara_card_v3' ? 'CCv3' : 'CCv2'}
-                  {card.linkedWorldbookId ? ' · 含世界书' : ''}
-                </div>
-              </div>
-            </div>
-          ))}
-
-          {activeCard && (
-            <>
-              <div className="dsh-st-section-label" style={{ marginTop: 10 }}>
-                <span>对话记录 ({cardChats.length})</span>
-                <div className="dsh-st-topbar-group">
-                  <button
-                    type="button"
-                    className="dsh-st-btn dsh-st-btn-xs"
-                    onClick={() => void handleNewChat()}
-                  >
-                    新建
-                  </button>
-                  <button
-                    type="button"
-                    className="dsh-st-btn dsh-st-btn-xs"
-                    onClick={() => chatImportRef.current?.click()}
-                  >
-                    导入
-                  </button>
-                  <input
-                    ref={chatImportRef}
-                    type="file"
-                    accept=".jsonl"
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f && activeCard) {
-                        void tavernApi.importChatFile(activeCard.id, f).then(async (doc) => {
-                          await refreshBootstrap();
-                          setData((prev) => (prev ? { ...prev, activeChat: doc } : prev));
-                          pushToast('success', '已导入 .jsonl 聊天记录');
-                        });
-                      }
-                      e.target.value = '';
-                    }}
-                  />
-                </div>
-              </div>
-              {cardChats.map((c) => {
-                const isConfirming = confirmDeleteChatId === c.id;
-                return (
-                  <div
-                    key={c.id}
-                    className={`dsh-st-chat-item ${activeChat?.id === c.id ? 'active' : ''}`}
-                    onClick={() => void handleSelectChat(activeCard.id, c.id)}
-                  >
-                    <span
-                      style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}
-                      title={c.title}
-                    >
-                      {c.mainChat ? '🌿 ' : ''}
-                      {c.title}
-                    </span>
-                    <span className="dsh-st-chat-item-right">
-                      {!isConfirming && <span className="dsh-st-badge">{c.messageCount}</span>}
-                      <button
-                        type="button"
-                        className={`dsh-st-chat-del ${isConfirming ? 'confirming' : ''}`}
-                        title={isConfirming ? '再次点击确认删除该对话记录' : '删除对话记录'}
-                        aria-label={isConfirming ? `确认删除对话 ${c.title}` : `删除对话 ${c.title}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (isConfirming) {
-                            void handleDeleteChat(activeCard.id, c.id, c.title);
-                          } else {
-                            handleRequestDeleteChat(c.id);
-                          }
-                        }}
-                      >
-                        {isConfirming ? '确认删除' : '×'}
-                      </button>
-                    </span>
-                  </div>
-                );
-              })}
-            </>
+              预设: {activePreset.name}
+            </button>
           )}
         </div>
-      </aside>
-      )}
 
-      {/* CENTER STAGE: Chat Flow & Composer */}
-      <main className="dsh-st-center">
-        <header className="dsh-st-topbar">
-          <div className="dsh-st-topbar-group">
-            <button
-              type="button"
+        <div className="dsh-st-topbar-group">
+          {activeChat && activeCard && (
+            <a
               className="dsh-st-btn dsh-st-btn-xs"
-              title={leftOpen ? '收起角色列表' : '展开角色列表'}
-              onClick={() => setLeftOpen(!leftOpen)}
+              href={tavernApi.exportChatUrl(activeCard.id, activeChat.id)}
+              download
             >
-              {leftOpen ? '◧' : '☰'}
-            </button>
-            <strong>{activeCard?.name ?? '未选择角色卡'}</strong>
-            {activePreset && (
-              <button
-                type="button"
-                className="dsh-st-badge accent"
-                style={{ cursor: 'pointer' }}
-                title="点击打开预设管理"
-                onClick={() => {
-                  setDrawerTab('preset');
-                  setDrawerOpen(true);
-                }}
-              >
-                预设: {activePreset.name}
-              </button>
-            )}
-          </div>
+              导出 JSONL
+            </a>
+          )}
+          <button
+            type="button"
+            className="dsh-st-btn dsh-st-btn-xs"
+            disabled={!activeCard || !activeChat}
+            onClick={() => void handleOpenInspector()}
+          >
+            🔍 Prompt 透视
+          </button>
+          <button
+            type="button"
+            className="dsh-st-btn dsh-st-btn-xs"
+            onClick={() => setDrawerOpen(!drawerOpen)}
+          >
+            {drawerOpen ? '收起管理栏' : '展开管理栏'}
+          </button>
+        </div>
+      </header>
 
-          <div className="dsh-st-topbar-group">
-            {activeChat && activeCard && (
-              <a
-                className="dsh-st-btn dsh-st-btn-xs"
-                href={tavernApi.exportChatUrl(activeCard.id, activeChat.id)}
-                download
-              >
-                导出 JSONL
-              </a>
-            )}
-            <button
-              type="button"
-              className="dsh-st-btn dsh-st-btn-xs"
-              disabled={!activeCard || !activeChat}
-              onClick={() => void handleOpenInspector()}
-            >
-              🔍 Prompt 透视
-            </button>
-            <button
-              type="button"
-              className="dsh-st-btn dsh-st-btn-xs"
-              onClick={() => setDrawerOpen(!drawerOpen)}
-            >
-              {drawerOpen ? '收起管理栏' : '展开管理栏'}
-            </button>
-          </div>
-        </header>
+      {/* MAIN WORKSPACE BODY */}
+      <div className="dsh-st-body">
+        {/* LEFT SIDEBAR: Character Cards & Chats */}
+        {leftOpen && (
+          <aside className="dsh-st-left">
+            <div className="dsh-st-scroll">
+              <div className="dsh-st-section-label">
+                <span>角色卡 ({data.cards.length})</span>
+                <button
+                  type="button"
+                  className="dsh-st-btn dsh-st-btn-primary dsh-st-btn-xs"
+                  onClick={() => cardFileRef.current?.click()}
+                >
+                  + 导入
+                </button>
+              </div>
+              {data.cards.length === 0 && (
+                <div className="dsh-st-left-empty">暂无角色卡，点击上方导入</div>
+              )}
+              {data.cards.map((card) => (
+                <div
+                  key={card.id}
+                  className={`dsh-st-card-item ${activeCard?.id === card.id ? 'active' : ''}`}
+                  onClick={() => void handleSelectCard(card)}
+                >
+                  {card.avatarFile ? (
+                    <img className="dsh-st-avatar" src={tavernApi.avatarUrl(card.id)} alt={card.name} />
+                  ) : (
+                    <div className="dsh-st-avatar">{card.name.slice(0, 1)}</div>
+                  )}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 600,
+                        fontSize: 13,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {card.name}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--st-muted)' }}>
+                      {card.card.spec === 'chara_card_v3' ? 'CCv3' : 'CCv2'}
+                      {card.linkedWorldbookId ? ' · 含世界书' : ''}
+                    </div>
+                  </div>
+                </div>
+              ))}
+
+              {activeCard && (
+                <>
+                  <div className="dsh-st-section-label" style={{ marginTop: 10 }}>
+                    <span>对话记录 ({cardChats.length})</span>
+                    <div className="dsh-st-topbar-group">
+                      <button
+                        type="button"
+                        className="dsh-st-btn dsh-st-btn-xs"
+                        onClick={() => void handleNewChat()}
+                      >
+                        新建
+                      </button>
+                      <button
+                        type="button"
+                        className="dsh-st-btn dsh-st-btn-xs"
+                        onClick={() => chatImportRef.current?.click()}
+                      >
+                        导入
+                      </button>
+                    </div>
+                  </div>
+                  {cardChats.map((c) => {
+                    const isConfirming = confirmDeleteChatId === c.id;
+                    return (
+                      <div
+                        key={c.id}
+                        className={`dsh-st-chat-item ${activeChat?.id === c.id ? 'active' : ''}`}
+                        onClick={() => void handleSelectChat(activeCard.id, c.id)}
+                      >
+                        <span
+                          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}
+                          title={c.title}
+                        >
+                          {c.mainChat ? '🌿 ' : ''}
+                          {c.title}
+                        </span>
+                        <span className="dsh-st-chat-item-right">
+                          {!isConfirming && <span className="dsh-st-badge">{c.messageCount}</span>}
+                          <button
+                            type="button"
+                            className={`dsh-st-chat-del ${isConfirming ? 'confirming' : ''}`}
+                            title={isConfirming ? '再次点击确认删除该对话记录' : '删除对话记录'}
+                            aria-label={isConfirming ? `确认删除对话 ${c.title}` : `删除对话 ${c.title}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isConfirming) {
+                                void handleDeleteChat(activeCard.id, c.id, c.title);
+                              } else {
+                                handleRequestDeleteChat(c.id);
+                              }
+                            }}
+                          >
+                            {isConfirming ? '确认删除' : '×'}
+                          </button>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+          </aside>
+        )}
+
+        {/* CENTER STAGE: Chat Flow & Composer */}
+        <main className="dsh-st-center">
 
         {hasUntrustedScripts && (
           <div className="dsh-st-trust-banner">
@@ -1001,7 +1093,7 @@ export const TavernWorkspace: React.FC = () => {
                 const isStreamingHere = generating && streamingTargetIdx === idx;
                 const displayRaw = isStreamingHere
                   ? formattedStreamingText
-                  : formatDisplayText(msg, idx, activeChat.messages);
+                  : (formattedMessages[idx] ?? msg.mes);
                 const reasoningText = isStreamingHere ? streamingReasoning : msg.extra?.reasoning;
                 const swipes = msg.swipes ?? [msg.mes];
                 const swipeId = msg.swipe_id ?? 0;
@@ -1111,7 +1203,7 @@ export const TavernWorkspace: React.FC = () => {
                         messageId={idx}
                         scriptsTrusted={scriptsTrusted}
                         streaming={isStreamingHere}
-                        onRequestTrust={() => void handleTrustBothActive()}
+                        onRequestTrust={handleRequestTrust}
                       />
                     )}
 
@@ -1494,6 +1586,7 @@ export const TavernWorkspace: React.FC = () => {
           }
         }}
       />
+      </div>
 
       {inspectorResult && (
         <PromptInspectorModal result={inspectorResult} onClose={() => setInspectorResult(null)} />

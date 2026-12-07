@@ -13,6 +13,7 @@ import {
   segmentMessageForRendering,
 } from '../src/client/renderer/message-renderer.js';
 import { TavernHelperBridge } from '../src/client/tavern-helper/bridge.js';
+import { computeHostTopLeftInset } from '../src/client/components/TavernWorkspace.js';
 import { REGEX_PLACEMENT, type ChatDocument, type PresetRecord } from '../src/shared/types.js';
 
 const REAL_CARD_PATH = process.env.DSH_ST_TEST_CARD ?? '';
@@ -362,5 +363,53 @@ describe('Safe HTML/CSS Renderer & TavernHelper Runtime (jsdom)', () => {
     expect(html).not.toContain('未闭合尾部注释');
     expect(html).toContain('&lt;!-- keep-inline --&gt;');
     expect(html).toContain('&lt;!-- keep-fenced --&gt;');
+  });
+
+  it('computes continuous zero-scan top-left safe inset across DSH sidebar expand/collapse states', () => {
+    const rootEl = document.createElement('div');
+    document.body.appendChild(rootEl);
+
+    const mockRect = (el: HTMLElement, r: Partial<DOMRect>) => {
+      el.getBoundingClientRect = () =>
+        ({
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          width: 0,
+          height: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+          ...r,
+        }) as DOMRect;
+    };
+
+    try {
+      // 1. Standalone mode never adds host inset
+      mockRect(rootEl, { top: 0, left: 0, width: 1200, height: 800, right: 1200, bottom: 800 });
+      expect(computeHostTopLeftInset({ rootEl, hostMode: 'standalone', isMac: true })).toBe(0);
+
+      // 2. DSH macOS with outer sidebar EXPANDED (left >= 176) -> 0
+      mockRect(rootEl, { top: 0, left: 240, width: 960, height: 800, right: 1200, bottom: 800 });
+      expect(computeHostTopLeftInset({ rootEl, hostMode: 'dsh', isMac: true })).toBe(0);
+
+      // 3. DSH macOS mid-collapse animation (left=100) -> pins topbar content cleanly at viewport x=176
+      mockRect(rootEl, { top: 0, left: 100, width: 1100, height: 800, right: 1200, bottom: 800 });
+      expect(computeHostTopLeftInset({ rootEl, hostMode: 'dsh', isMac: true })).toBe(76);
+
+      // 4. DSH macOS fully collapsed (left=0) -> clears traffic lights + sidebar toggle + new-chat button (176px)
+      mockRect(rootEl, { top: 0, left: 0, width: 1200, height: 800, right: 1200, bottom: 800 });
+      expect(computeHostTopLeftInset({ rootEl, hostMode: 'dsh', isMac: true })).toBe(176);
+
+      // 5. Non-macOS DSH collapsed (left=0) -> clears sidebar toggle + new-chat button (96px)
+      expect(computeHostTopLeftInset({ rootEl, hostMode: 'dsh', isMac: false })).toBe(96);
+
+      // 6. Below a dedicated host titlebar (top >= 44) -> 0
+      mockRect(rootEl, { top: 48, left: 0, width: 1200, height: 752, right: 1200, bottom: 800 });
+      expect(computeHostTopLeftInset({ rootEl, hostMode: 'dsh', isMac: true })).toBe(0);
+    } finally {
+      rootEl.remove();
+    }
   });
 });
